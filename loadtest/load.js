@@ -23,6 +23,14 @@ const PROFILES = {
   ],
   // Smoke test for validating the script (not used in results).
   smoke: [{ duration: '5s', target: 5 }],
+  // Stress: 500 rps peak, beyond what 8 pods of 1 worker-cpu can serve (~50 rps/pod at 20ms).
+  stress: [
+    { duration: '30s', target: 10 },
+    { duration: '60s', target: 500 },
+    { duration: '90s', target: 500 },
+    { duration: '60s', target: 10 },
+    { duration: '40s', target: 10 },
+  ],
   // Fixed-rate profile for the worker-vs-replica experiment.
   fixed: [
     { duration: '20s', target: 60 },
@@ -40,7 +48,7 @@ export const options = {
       startRate: 0,
       timeUnit: '1s',
       preAllocatedVUs: 200,
-      maxVUs: 1000,
+      maxVUs: __ENV.MAX_VUS ? Number(__ENV.MAX_VUS) : 1000,
       stages: stages.map((s) => ({ duration: s.duration, target: rateOf(s) })),
     },
   },

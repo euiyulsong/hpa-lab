@@ -1,0 +1,1 @@
+{"profile":"stress","path":"/cpu?ms=20","requests":76127,"rps_avg":271.88,"p50_ms":177.6,"p95_ms":707,"p99_ms":967.9,"max_ms":1185.7,"fail_rate":0,"dropped_iterations":22}

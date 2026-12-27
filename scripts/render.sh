@@ -15,4 +15,5 @@ sed -e "s|__REPLICAS__|${REPLICAS:-1}|g" \
     -e "s|__RPS_TARGET__|${RPS_TARGET:-20}|g" \
     -e "s|__SCENARIO__|${SCENARIO:-x}|g" \
     -e "s|__PROFILE__|${PROFILE:-ramp}|g" \
+    -e "s|__MAX_VUS__|${MAX_VUS:-1000}|g" \
     -e "s|__PATH_QS__|$PQS|g" "$1"

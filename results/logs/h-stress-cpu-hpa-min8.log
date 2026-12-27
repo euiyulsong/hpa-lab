@@ -1,0 +1,2 @@
+done: results/h-stress-cpu-hpa-min8
+{"profile":"stress","path":"/cpu?ms=20","requests":76134,"rps_avg":271.91,"p50_ms":324.1,"p95_ms":644,"p99_ms":720.7,"max_ms":924.5,"fail_rate":0,"dropped_iterations":15}
