@@ -1,0 +1,6 @@
+workers=1 run=1 ready_s=0.420
+workers=1 run=2 ready_s=0.422
+workers=1 run=3 ready_s=0.441
+workers=5 run=1 ready_s=0.495
+workers=5 run=2 ready_s=0.495
+workers=5 run=3 ready_s=0.487

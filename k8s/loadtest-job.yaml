@@ -1,0 +1,23 @@
+# k6 load generator as a Job on the `loadgen` node. Script lives in the k6-script ConfigMap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-__SCENARIO__
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {lab-role: loadgen}
+      containers:
+        - name: k6
+          image: grafana/k6:0.57.0
+          args: ["run", "-e", "PROFILE=__PROFILE__", "-e", "TARGET=http://fastapi.lab.svc.cluster.local", "-e", "PATH_QS=__PATH_QS__", "/scripts/load.js"]
+          volumeMounts:
+            - {name: script, mountPath: /scripts}
+          resources:
+            requests: {cpu: "2", memory: 512Mi}
+            limits: {cpu: "4", memory: 1Gi}
+      volumes:
+        - name: script
+          configMap: {name: k6-script}

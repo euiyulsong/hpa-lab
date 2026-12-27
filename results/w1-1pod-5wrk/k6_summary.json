@@ -1,0 +1,1 @@
+{"profile":"fixed","path":"/cpu?ms=20","requests":7798,"rps_avg":55.08,"p50_ms":3462.3,"p95_ms":3895.1,"p99_ms":3942.7,"max_ms":4013.3,"fail_rate":0,"dropped_iterations":1}

@@ -1,0 +1,1 @@
+{"profile":"ramp","path":"/cpu?ms=20","requests":19089,"rps_avg":68.19,"p50_ms":386.9,"p95_ms":10188,"p99_ms":10518.9,"max_ms":10752.8,"fail_rate":0,"dropped_iterations":60}

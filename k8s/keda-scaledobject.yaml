@@ -1,0 +1,24 @@
+# Scenario C: KEDA ScaledObject. KEDA creates and owns an HPA; the trigger is a
+# Prometheus query on request rate per pod (threshold = averageValue per replica).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: fastapi
+spec:
+  scaleTargetRef: {name: fastapi}
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  pollingInterval: 5
+  cooldownPeriod: 60
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60   # same as the native HPAs
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
+        query: 'sum(rate(http_requests_total{namespace="lab",service="fastapi"}[1m]))'
+        threshold: "__RPS_TARGET__"

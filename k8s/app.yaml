@@ -1,0 +1,49 @@
+# Workload. Placeholders (__X__) are filled by scripts/render.sh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fastapi
+  labels: {app: fastapi}
+spec:
+  selector: {app: fastapi}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fastapi
+  labels: {app: fastapi}
+spec:
+  replicas: __REPLICAS__
+  selector:
+    matchLabels: {app: fastapi}
+  template:
+    metadata:
+      labels: {app: fastapi}
+    spec:
+      nodeSelector: {lab-role: app}
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: app
+          image: hpa-lab-app:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: WORKERS
+              value: "__WORKERS__"
+          resources:
+            requests:
+              cpu: __CPU_REQ__
+              memory: __MEM_REQ__
+            limits:
+              cpu: __CPU_LIM__
+              memory: __MEM_LIM__
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            periodSeconds: 2
+            failureThreshold: 1

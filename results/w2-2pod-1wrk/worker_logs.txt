@@ -1,0 +1,2 @@
+fastapi-56b69c7c5-j9zx6 2026-12-27 08:13:33,526 INFO worker pid=1 ready after 0.260s since container start
+fastapi-56b69c7c5-tvczt 2026-12-27 08:13:33,525 INFO worker pid=1 ready after 0.259s since container start

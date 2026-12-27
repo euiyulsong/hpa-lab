@@ -1,0 +1,5 @@
+fastapi-64cb5f487f-s9vjt 2026-12-27 08:10:37,784 INFO worker pid=16 ready after 0.601s since container start
+fastapi-64cb5f487f-s9vjt 2026-12-27 08:10:37,784 INFO worker pid=19 ready after 0.602s since container start
+fastapi-64cb5f487f-s9vjt 2026-12-27 08:10:37,785 INFO worker pid=15 ready after 0.602s since container start
+fastapi-64cb5f487f-s9vjt 2026-12-27 08:10:37,785 INFO worker pid=18 ready after 0.602s since container start
+fastapi-64cb5f487f-s9vjt 2026-12-27 08:10:37,785 INFO worker pid=17 ready after 0.603s since container start

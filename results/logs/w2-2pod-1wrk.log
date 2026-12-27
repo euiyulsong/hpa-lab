@@ -1,0 +1,2 @@
+done: results/w2-2pod-1wrk
+{"profile":"fixed","path":"/cpu?ms=20","requests":7799,"rps_avg":55.7,"p50_ms":40.7,"p95_ms":49.5,"p99_ms":77.2,"max_ms":107.9,"fail_rate":0,"dropped_iterations":0}

@@ -1,0 +1,13 @@
+# Scrapes /metrics of the fastapi Service every 5s. `release: kps` matches kube-prometheus-stack's selector.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: fastapi
+  labels: {release: kps}
+spec:
+  selector:
+    matchLabels: {app: fastapi}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 5s

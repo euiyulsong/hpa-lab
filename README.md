@@ -1,0 +1,167 @@
+# HPA 비교 실험: native HPA(CPU / 메모리) vs KEDA vs Prometheus 기반 HPA, 그리고 uvicorn worker 수
+
+프로덕션 배포 전에 오토스케일링 설정이 부하에 어떻게 반응하는지 **짧게(시나리오당 약 5분)** 확인한 실험입니다.
+절대 수치보다 **스케일 반응 속도, 지연 꼬리, 설정 간 트레이드오프**를 비교하는 것이 목적입니다.
+모든 시나리오는 시나리오당 **1회 실행**이므로 작은 차이는 노이즈일 수 있습니다.
+
+![replicas](results/replicas.png)
+
+## TL;DR
+
+- **CPU HPA 가 가장 빨리 반응**했습니다 (첫 스케일 아웃 55s). 메모리 HPA 는 70s, Prometheus 를 거치는 KEDA / prometheus-adapter 경로는 약 68–69s 였습니다. Prometheus 경로는 scrape 주기와 `rate(...[1m])` 윈도우 때문에 지연이 추가됩니다.
+- **지연 꼬리는 스케일 아웃 지연이 지배**했습니다. 부하 램프 동안 한 파드(약 50 rps 한계)에 큐가 쌓여 p95 가 5–10 s 까지 올라갔습니다. CPU HPA 의 p95 가 5.2 s 로 가장 낮았습니다.
+- **파드 안 worker 를 늘리는 것은 처리량 이득이 거의 없었습니다.** 같은 2 코어에서 `1 pod × 5 worker` 는 p95 3.9 s 로 포화됐고, `2 pod × 1 worker` 는 p95 50 ms 였습니다. 원인은 keep-alive 연결이 worker 하나에 몰리는 것이었고 로컬 Docker 에서도 재현했습니다 (아래 §5).
+- **1 worker 기동은 약 0.26 s, 5 worker 기동은 약 0.6 s (idle) ~ 1.3 s (부하 중 스케일 아웃)** 였습니다. 파드 생성부터 Ready 까지는 2–3 s 였습니다.
+- 메모리 HPA 는 이 실험에서 축소(scale-in)가 관찰되지 않았습니다. 파이썬 프로세스의 RSS 는 해제 후에도 OS 에 바로 돌아가지 않기 때문입니다.
+
+## 1. 질문
+
+1. CPU HPA 와 메모리 HPA 는 같은 부하에서 어떻게 다르게 반응하는가?
+2. KEDA(Prometheus 트리거)와 "Grafana 패널과 같은 PromQL 을 prometheus-adapter 로 HPA 에 연결한" 방식은 HPA 와 비교해 얼마나 빨리 반응하는가?
+3. FastAPI 를 `uvicorn --workers 5` 로 띄울 때 컨테이너가 Ready 가 되기까지 얼마나 걸리는가?
+4. 같은 CPU 예산에서 파드 안 worker 수를 늘리는 것과 파드(레플리카) 수를 늘리는 것은 latency 와 처리량에 어떤 차이가 있는가?
+
+## 2. 환경
+
+| 항목 | 값 |
+|---|---|
+| 클러스터 | 기존 kind 클러스터 `ops-lab` (kindest/node v1.32.2, 워커 2개 + control-plane 1개), 네임스페이스 `lab` |
+| 노드 역할 | `ops-lab-worker`: `lab-role=app` (앱 파드), `ops-lab-worker2`: `lab-role=loadgen` (k6) |
+| 호스트 | WSL2, 32 vCPU, 30 GiB RAM |
+| 앱 | FastAPI 0.115 / uvicorn 0.32 / Python 3.12-slim, `prometheus-client` 멀티프로세스 |
+| 부하 | k6 0.57, `ramping-arrival-rate` (열린 모델: 서버가 느려도 요청률이 유지됨) |
+| 메트릭 | metrics-server, kube-prometheus-stack (Prometheus scrape 5s, Grafana), prometheus-adapter, KEDA 2.21 |
+
+앱 엔드포인트
+- `/cpu?ms=20`: 이벤트 루프를 막는 CPU 바운드 작업 (worker 1개는 한 번에 요청 1개만 처리)
+- `/mem?mb=16&hold=3`: 16 MiB 를 실제로 touch 하고 3초 보유 후 해제
+- `/metrics`: 멀티프로세스 집계
+
+공통 설정
+- HPA 는 전부 `minReplicas=1`, `maxReplicas=10`, scale-down 안정화 60초 (기본 300초는 4분 실험에서 축소를 볼 수 없어서 통일)
+- 파드: CPU request `500m` / limit `1`, memory request `512Mi` / limit `1Gi`
+  - memory request 를 처음 계획의 256Mi 에서 512Mi 로 바꿨습니다. 5 worker 의 idle RSS 가 약 185Mi 라서 256Mi 로 잡으면 idle 상태에서도 72% 로 잡혀 HPA 가 처음부터 반응하기 때문입니다.
+- 부하 프로파일 `ramp`(약 4.7분): 10 rps → 120 rps 램프(60s) → 120 rps 유지(90s) → 10 rps(60s) → 10 rps(40s)
+- 부하 프로파일 `mem`: 2 → 10 rps (유지 90s) → 2 rps. `/mem` 은 hold 3s 라서 in-flight 메모리가 약 480 MiB 까지 쌓입니다.
+- 부하 프로파일 `fixed`: 60 rps 120s 고정 (worker 실험용)
+
+## 3. 시나리오
+
+| ID | 스케일러 | 메트릭 | 부하 | 목적 |
+|---|---|---|---|---|
+| a-cpu-hpa | native HPA | CPU 사용률 50% (request 대비) | ramp `/cpu` | 기준선 (CPU) |
+| b-mem-hpa | native HPA | 메모리 사용률 70% (request 대비) | mem `/mem` | 기준선 (메모리) |
+| c-keda | KEDA ScaledObject | `sum(rate(http_requests_total[1m]))` 를 파드당 평균 20 rps | ramp `/cpu` | KEDA 경로 |
+| d-prom-hpa | HPA + prometheus-adapter | 같은 PromQL 계열을 `http_rps_per_pod`(목표 20) 로 노출 | ramp `/cpu` | "Grafana 식" HPA |
+| w1-1pod-5wrk | 고정 1 파드 | - | fixed 60 rps | 파드 1개 × worker 5, CPU 2 코어 |
+| w2-2pod-1wrk | 고정 2 파드 | - | fixed 60 rps | 파드 2개 × worker 1, 각 CPU 1 코어 (총 2 코어, W1 과 동일 예산) |
+
+> 해석 메모: "Grafana HPA" 는 Grafana 를 직접 HPA 에 연결한 것이 아니라, Grafana 패널과 같은 PromQL 을 prometheus-adapter 로 custom metric 으로 노출해 HPA 가 읽게 한 방식으로 구현했습니다.
+
+## 4. 결과
+
+측정 항목
+- **scale-out**: k6 시작 후 `spec.replicas` 가 처음 증가한 시각
+- **peak**: 최대 replicas
+- **pod create→Ready**: 파드 생성부터 Ready 까지 (중앙값 / 최대)
+- **p50/p95/p99**: k6 가 기록한 요청 지연 (ms)
+
+| scenario | scale-out (s) | peak replicas | pod create→Ready median/max (s) | rps | p50 ms | p95 ms | p99 ms | fail % | dropped iters |
+|---|---|---|---|---|---|---|---|---|---|
+| a-cpu-hpa | 55 | 8 | 3.0 / 3.0 | 68.4 | 42 | 5242 | 5415 | 0 | 10 |
+| b-mem-hpa | 70 | 6 | 2.0 / 2.0 | 6.1 | 3002 | 3009 | 3012 | 0 | 0 |
+| c-keda | 69 | 6 | 2.0 / 2.0 | 68.2 | 387 | 10188 | 10519 | 0 | 60 |
+| d-prom-hpa | 68 | 6 | 2.0 / 2.0 | 68.3 | 131 | 6763 | 6987 | 0 | 20 |
+| w1-1pod-5wrk | 고정 | 1 | – | 55.1 | 3462 | 3895 | 3943 | 0 | 1 |
+| w2-2pod-1wrk | 고정 | 2 | – | 55.7 | 41 | 50 | 77 | 0 | 0 |
+
+- b-mem-hpa 의 지연은 `hold=3s` 가 그대로 더해진 값이라 **지연 비교에는 쓰지 않습니다**. 이 시나리오는 스케일 타임라인만 봅니다.
+- 원자료: `results/<scenario>/` (`timeline.csv`, `k6_summary.json`, `pods.json`, `worker_logs.txt`), 요약: `results/SUMMARY.md`
+
+### 기동 시간 (worker 수별)
+
+| 측정 | worker 1 | worker 5 |
+|---|---|---|
+| 로컬 `docker run` → 첫 `/healthz` 200 (3회 평균) | 0.43 s | 0.49 s |
+| 클러스터, 컨테이너 시작 → 워커 ready (앱 로그, idle 파드) | 0.26 s | 0.60 s |
+| 클러스터, 컨테이너 시작 → 워커 ready (HPA 스케일 아웃 중, 부하 상태) | – | 1.06–1.26 s |
+| 파드 생성 → Ready (이미지 캐시 있음) | 약 2 s | 2–3 s |
+
+## 5. 해석
+
+**Q1. CPU HPA vs 메모리 HPA.** 첫 스케일 아웃은 CPU 55 s, 메모리 70 s 였습니다. 메모리는 `/mem` 요청이 쌓여서 RSS 가 목표 70%(약 358 MiB)를 넘은 뒤에야 반응했습니다. 이 실험에서 메모리 HPA 는 peak 6 까지 늘었지만 부하 종료 후 1 로 줄지 않았습니다(창 끝까지 6 유지). 파이썬 할당 메모리는 해제 후에도 바로 OS 로 돌아가지 않기 때문에 메모리 HPA 는 scale-in 이 잘 안 되는 경향이 있습니다. 실서비스에서 메모리를 쓴다면 request 를 실제 idle 값보다 충분히 크게 잡아야 합니다.
+
+**Q2. KEDA vs prometheus-adapter HPA vs CPU.** 두 Prometheus 경로는 CPU 보다 약 13–14 s 늦게 반응했습니다. 지연 원인은 Prometheus scrape(5s) + `rate(...[1m])` 윈도우 + HPA 동기화 주기(15s)입니다. 둘의 차이(p50 387 ms vs 131 ms, p95 10.2 s vs 6.8 s)는 **시나리오당 1회 결과**라서 방식의 차이라고 단정할 수 없습니다. 같은 수준의 노이즈로 보는 것이 맞습니다. KEDA 는 scale-to-zero 와 다양한 트리거가 장점이고, 이 실험에서는 HPA 와 실질적인 반응 차이가 없었습니다.
+
+**Q3. 기동 시간.** 파드 기동은 짧습니다. 1 worker 는 0.26 s, 5 worker 는 0.6 s (idle)~1.3 s (부하 중) 였습니다. 파드 생성부터 Ready 까지도 2–3 s 입니다. 따라서 **스케일 아웃 지연은 기동이 아니라 메트릭 수집 + HPA 주기 + 부하 램프가 지배합니다.** 대신 worker 수가 늘수록 기동 비용과 메모리(idle 185 MiB, 5 프로세스)가 같이 늘어납니다.
+
+**Q4. worker 수 vs 레플리카 수 (가장 중요한 발견).** 같은 2 코어 예산에서:
+- `1 pod × 5 worker`: 60 rps 를 못 따라가 55 rps 에서 포화, p50 3.5 s. CPU 평균 사용량은 1.2 코어로 **CPU 는 포화되지 않았습니다.**
+- `2 pod × 1 worker`: p50 41 ms, p95 50 ms, p99 77 ms.
+
+원인은 uvicorn 의 공유 소켓 accept 방식입니다. 로컬 Docker 에서 같은 이미지로 확인했습니다.
+- keep-alive 연결 1개, 3개, 10개 모두 **단 하나의 worker(pid 14)가 100% 처리**했습니다.
+- 그래서 `workers=5` 여도 실효 처리량은 worker 1개 수준(≈50 rps @ 20 ms)에 머물렀습니다 (로컬: `workers=5` 55 rps, `workers=1` 46 rps 포화).
+
+즉 **한 파드 안의 worker 를 늘려 처리량을 얻는 것은 기대하기 어렵고, 레플리카를 늘리는 쪽(서비스 레벨 분산)이 CPU 바운드 워크로드에서 더 예측 가능합니다.** 기동 비용도 1 worker 가 훨씬 작습니다. 이 결론은 CPU 바운드 `/cpu` 에 한정됩니다. I/O 바운드 async 워크로드는 테스트하지 않았습니다.
+
+## 6. 가설 판정
+
+| 가설 | 판정 | 근거 |
+|---|---|---|
+| H1: CPU HPA 가 메모리 HPA 보다 빨리 반응 | 지지 | 55 s vs 70 s |
+| H2: KEDA 와 prometheus-adapter 경로는 비슷하게 반응 | 대체로 지지 | 68 s vs 69 s. 지연 꼬리 차이는 단일 실행이라 노이즈 가능 |
+| H3: worker 5개는 기동을 늘리고 처리량은 늘리지 않음 | 지지 (예상보다 강함) | 기동 0.26→0.6–1.3 s, 처리량은 오히려 1 worker 두 파드보다 나쁨 |
+| H4: 같은 CPU 에서 파드를 쪼개는 편이 세밀하고 나음 | 지지 | W2 p95 50 ms vs W1 3.9 s |
+
+## 7. 한계
+
+- 시나리오당 1회 실행. 반복 통계 없음.
+- **scale-in 은 완전히 관측하지 못했습니다.** 샘플러가 k6 종료 직후 멈춰서 축소 구간이 대부분 빠졌습니다(A 의 8→7 등 일부만 보임). 축소 시간은 측정값이 없습니다.
+- 단일 호스트 WSL2 + 공유 노드. 절대 latency 는 환경에 의존하므로 **상대 비교**만 해석합니다.
+- k6 는 열린 모델로 부하를 줍니다. 서버가 밀리면 큐가 쌓이므로 p95 가 "스케일 지연"을 강하게 반영합니다.
+- 실험 중 `ops-lab` 클러스터를 공유했으므로 다른 워크로드의 영향이 섞였을 수 있습니다.
+
+## 8. 실험 중 바뀐 것 (계획 대비)
+
+- 처음에는 새 kind 클러스터 `hpa-lab` 를 만들려 했으나 `fs.inotify.max_user_instances=128` 한도 때문에 kubelet 이 뜨지 않았습니다. 호스트 sudo 가 필요해서 기존 `ops-lab` 클러스터를 사용했습니다.
+- `ops-lab` 에 추가한 것: metrics-server, kube-prometheus-stack(네임스페이스 `monitoring`), prometheus-adapter, KEDA(네임스페이스 `keda`), 네임스페이스 `lab`, 워커 노드 라벨 2개, 앱 이미지 로드.
+- memory request 256Mi → 512Mi (위 §2 참고).
+- 샘플러 버그 등으로 첫 실행이 무효였고 전체를 다시 돌렸습니다. 최종 결과는 마지막 실행본입니다.
+
+## 9. 재현
+
+```bash
+# 0) 클러스터 kind 로 노드 라벨을 달아 둔 상태에서 (ops-lab 예시)
+kubectl label node ops-lab-worker lab-role=app --overwrite
+kubectl label node ops-lab-worker2 lab-role=loadgen --overwrite
+
+# 1) 스택 설치 (metrics-server, kube-prometheus-stack, prometheus-adapter, KEDA, 앱 이미지 로드)
+#    설치 스크립트의 kind 클러스터 이름은 ops-lab 기준입니다.
+scripts/install.sh
+
+# 2) 전체 실험 (약 35분, 순차 실행)
+scripts/run_all.sh
+
+# 3) 결과 요약 + 차트
+python3 scripts/analyze.py
+
+# 기동 시간 (로컬 Docker)
+scripts/local_startup.sh 1 3 ; scripts/local_startup.sh 5 3
+```
+
+정리(필요할 때만):
+```bash
+kubectl delete ns lab
+helm uninstall kps -n monitoring; helm uninstall prom-adapter -n monitoring; helm uninstall keda -n keda; helm uninstall metrics-server -n kube-system
+kubectl label node ops-lab-worker lab-role- ; kubectl label node ops-lab-worker2 lab-role-
+```
+
+## 파일
+
+- `app/` 앱, Dockerfile, entrypoint (worker 수는 `WORKERS` 환경변수)
+- `k8s/` 매니페스트 (앱, ServiceMonitor, HPA ×3, ScaledObject, prometheus-adapter 값, k6 Job, kps 값)
+- `loadtest/load.js` k6 스크립트 (프로파일 `ramp`, `mem`, `fixed`, `smoke`)
+- `grafana/dashboard.json` Grafana 대시보드
+- `scripts/` 설치, 시나리오 실행, 전체 실행, 분석, 로컬 기동 측정
+- `results/` 원자료, `SUMMARY.md`, `replicas.png`

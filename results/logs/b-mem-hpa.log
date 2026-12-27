@@ -1,0 +1,2 @@
+done: results/b-mem-hpa
+{"profile":"mem","path":"/mem?mb=16&hold=3","requests":1729,"rps_avg":6.12,"p50_ms":3002,"p95_ms":3008.8,"p99_ms":3012.2,"max_ms":3029.6,"fail_rate":0,"dropped_iterations":0}

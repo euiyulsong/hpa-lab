@@ -1,0 +1,21 @@
+# kube-prometheus-stack, lab-sized.
+alertmanager: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeProxy: {enabled: false}
+nodeExporter: {enabled: false}
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 5s
+    evaluationInterval: 5s
+    retention: 2h
+    serviceMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+grafana:
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  # Lab only, not exposed outside port-forward. Default login is admin / prom-operator.
