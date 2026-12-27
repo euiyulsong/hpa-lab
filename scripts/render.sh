@@ -10,6 +10,7 @@ sed -e "s|__REPLICAS__|${REPLICAS:-1}|g" \
     -e "s|__CPU_LIM__|${CPU_LIM:-1}|g" \
     -e "s|__MEM_REQ__|${MEM_REQ:-512Mi}|g" \
     -e "s|__MEM_LIM__|${MEM_LIM:-1Gi}|g" \
+    -e "s|__MIN_REPLICAS__|${MIN_REPLICAS:-1}|g" \
     -e "s|__MEM_TARGET__|${MEM_TARGET:-70}|g" \
     -e "s|__RPS_TARGET__|${RPS_TARGET:-20}|g" \
     -e "s|__SCENARIO__|${SCENARIO:-x}|g" \

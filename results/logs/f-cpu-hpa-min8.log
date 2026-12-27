@@ -1,0 +1,2 @@
+done: results/f-cpu-hpa-min8
+{"profile":"ramp","path":"/cpu?ms=20","requests":19149,"rps_avg":68.41,"p50_ms":41.1,"p95_ms":66.1,"p99_ms":85,"max_ms":137.2,"fail_rate":0,"dropped_iterations":0}
